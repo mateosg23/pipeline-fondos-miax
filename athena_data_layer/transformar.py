@@ -82,7 +82,7 @@ def procesar(entrada, salida, fuente, fecha, reemplazar=False):
     entrada, salida = Path(entrada), Path(salida)
     if not entrada.is_dir():
         raise ValueError("La carpeta de entrada no existe")
-    archivos = sorted(entrada.glob("*.json"))
+    archivos = sorted(archivo for archivo in entrada.iterdir() if archivo.is_file() and archivo.suffix.lower() == ".json")
     if not archivos:
         raise ValueError("No se encontraron archivos JSON")
     filas = []

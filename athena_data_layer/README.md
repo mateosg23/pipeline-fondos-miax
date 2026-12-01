@@ -10,7 +10,23 @@ El 1 de diciembre de 2026 se validaron dos registros sintéticos en un entorno a
 
 El enunciado de la práctica pide PostgreSQL. El documento 02_athena_data_layer.md afirma que el profesor admite Athena como alternativa; el enunciado no recoge esa excepción. El equipo debe confirmar la aceptación de Athena.
 
-La entrada es una carpeta local con todos los JSON de una captura, con el formato emitido por structured_output/extractor_kid.py. Una repetición con el mismo contenido reutiliza el Parquet. Si cambia el contenido, el programa exige `--reemplazar` y sustituye la partición completa; antes de usarlo hay que comprobar que la entrada no es parcial. Un bloqueo impide dos escrituras locales simultáneas de la misma partición. Si se interrumpe el proceso y queda `.procesando.lock`, comprobar que no haya ningún proceso activo antes de retirarlo. La sustitución local usa un archivo temporal y os.replace; no proporciona publicación atómica en S3. No existe aún carga a S3 ni registro automático de particiones.
+El transformador admite una captura local o una captura en S3, con el formato emitido por `structured_output/extractor_kid.py`. La captura debe estar completa antes de ejecutarlo. La carga a S3 se realiza con el adaptador independiente descrito abajo; todavía no está conectada a Step Functions ni registra automáticamente las particiones en Glue.
+
+## Ejecución con S3
+
+El extractor guarda los JSON como `extraction/<fuente>/<AAAAMMDD>/<archivo>.json`. El adaptador obtiene la fuente y la fecha de esa ruta, lee todos los JSON directamente contenidos en ella y genera `curated/fondos/<fuente>/<AAAAMMDD>/fondos.parquet`. La fecha es la captura, no la fecha del documento. Ni la fuente ni la fecha se obtienen del campo `gestora` del JSON. El evento de la etapa anterior ya contiene `bucket`, `prefijo`, `fecha` y `claves`, pero su conexión automática con este adaptador es trabajo pendiente.
+
+```powershell
+python athena_data_layer/procesar_s3.py --bucket-origen BUCKET_ORIGEN --captura extraction/azvalor/20261201/ --region eu-west-3
+```
+
+El ejemplo escribe en el mismo bucket de origen. Para separar buckets, añadir `--bucket-destino BUCKET_DESTINO`; debe confirmarse la configuración real con el equipo. La captura se selecciona mediante su ruta: el proceso no descubre ni programa por sí solo todas las fuentes o fechas. Sus credenciales son las habituales de AWS y se necesitan permisos de listado y lectura del origen y listado, lectura y escritura del destino. El listado del destino permite distinguir un objeto ausente de un acceso denegado. Los buckets deben poder accederse con el perfil configurado; no se crean recursos ni permisos.
+
+El adaptador procesa la captura completa, comprueba los ETag durante la lectura y vuelve a listar antes de publicar para detectar cambios; no ofrece una instantánea transaccional si el origen cambia después de la comprobación. Solo debe ejecutarse cuando la etapa anterior haya terminado. Reutiliza un Parquet idéntico; si existe otro contenido, exige `--reemplazar` y utiliza una escritura condicional por ETag para evitar sobrescribir cambios concurrentes. Si el destino no existe, también utiliza una creación condicional. La salida informa del bucket, fuente, fecha y clave; no registra la partición de Glue. El código usa directamente el cliente S3 para operaciones condicionales y comprobación de ETag, que el helper común actual no expone; coordinar esta excepción con integración.
+
+## Ejecución local
+
+Una repetición local con el mismo contenido reutiliza el Parquet. Si cambia el contenido, el programa exige `--reemplazar` y sustituye la partición completa; antes de usarlo hay que comprobar que la entrada no es parcial. Un bloqueo impide dos escrituras locales simultáneas de la misma partición. Si se interrumpe el proceso y queda `.procesando.lock`, comprobar que no haya ningún proceso activo antes de retirarlo. La sustitución local usa un archivo temporal y os.replace.
 
 ```powershell
 python -m pip install -r athena_data_layer/requirements.txt
